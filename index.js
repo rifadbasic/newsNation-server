@@ -7,6 +7,8 @@ dotenv.config();
 const PORT = process.env.PORT || 5000;
 const { MongoClient, ServerApiVersion } = require("mongodb");
 
+const admin = require("firebase-admin");
+
 // middlewares
 app.use(cors());
 app.use(express.json());
@@ -22,6 +24,12 @@ const client = new MongoClient(uri, {
   },
 });
 
+const serviceAccount = require("./firebase-admin-key.json");
+
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+});
+
 async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
@@ -30,20 +38,55 @@ async function run() {
     const database = client.db("newspaperDB");
     const newsCollection = database.collection("news");
     const usersCollection = database.collection("users");
+    const publisherCollection = database.collection("publisher");
 
-    // user API
-    app.post("/users", async (req, res) => {
-      const user = req.body;
+    // castom middleware for axios
+    const verifyToken = async (req, res, next) => {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ message: "Unauthorized" });
+      }
+
+      const token = authHeader.split(" ")[1];
       try {
-        const result = await usersCollection.insertOne(user);
-        res.status(201).send(result);
-      } catch (err) {
-        console.error("❌ Error inserting user:", err);
-        res.status(500).send({ message: "Server Error" });
+        const decodedToken = await admin.auth().verifyIdToken(token);
+        req.decodedToken = decodedToken; // ✅ fixed: was req.user
+        next();
+      } catch (error) {
+        return res.status(401).json({ message: "Unauthorized", error });
+      }
+    };
+
+    // GET user by email
+    app.get("/users/:email", verifyToken, async (req, res) => {
+      const email = req.params.email;
+      const decodedEmail = req.decodedToken.email;
+      if (email !== decodedEmail) {
+        return res.status(403).json({ message: "Forbidden access" });
+      }
+      const user = await User.findOne({ email });
+      if (user) {
+        res.status(200).json(user);
+      } else {
+        res.status(404).json({ message: "User not found" });
       }
     });
 
-    app.get("/users", async (req, res) => {
+    // POST user (only if not exists)
+    app.post("/users", async (req, res) => {
+      const email = req.body.email;
+      const existingUser = await usersCollection.findOne({ email });
+      if (existingUser) {
+        return res
+          .status(200)
+          .send({ message: "User already exists", inserted: false });
+      }
+      const user = req.body;
+      const result = await usersCollection.insertOne(user);
+      req.send(result);
+    });
+
+    app.get("/users", verifyToken, async (req, res) => {
       try {
         const users = await usersCollection.find().toArray();
         res.status(200).send(users);
@@ -53,33 +96,82 @@ async function run() {
       }
     });
 
-    // single user data by email
-    app.get("/users/:email", async (req, res) => {
+    // Node.js Express (example)
+    app.get("/user/:email", verifyToken, async (req, res) => {
       const email = req.params.email;
-      try {
-        const user = await usersCollection.findOne({ email });
-        if (!user) {
-          return res.status(404).send({ message: "User not found" });
-        }
-        res.status(200).send(user);
-      } catch (err) {
-        console.error("❌ Error getting user:", err);
-        res.status(500).send({ message: "Server Error" });
+      const decodedEmail = req.decodedToken.email;
+      if (email !== decodedEmail) {
+        return res.status(403).json({ message: "Forbidden access" });
       }
-      
+      const user = await usersCollection.findOne({ email });
+      res.send(user);
     });
 
     // user role API
-    app.get("/users/:email/role", async (req, res) => {
+    app.get("/users/:email/role", verifyToken, async (req, res) => {
       const email = req.params.email;
+      const decodedEmail = req.decodedToken?.email;
+
+      if (email !== decodedEmail) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+
       try {
         const user = await usersCollection.findOne({ email });
+
         if (!user) {
-          return res.status(404).send({ message: "User not found" });
+          return res
+            .status(404)
+            .json({ role: null, message: "User not found" });
         }
-        res.status(200).send({ role: user.role });
+
+        res.json({ role: user.role });
+      } catch (error) {
+        console.error("❌ Error fetching user role:", error);
+        res.status(500).json({ message: "Server error" });
+      }
+    });
+
+    // news CRUD operations
+    app.post("/articles", async (req, res) => {
+      try {
+        const article = req.body;
+        article.views = 0;
+        article.status = "pending";
+        article.isPremium = false;
+        const result = await newsCollection.insertOne(article);
+        res.send(result);
       } catch (err) {
-        console.error("❌ Error getting user role:", err);
+        console.error("❌ Error inserting article:", err);
+        res.status(500).send({ message: "Server Error" });
+      }
+    });
+
+    // GET all articles
+    app.get("/articles/all", async (req, res) => {
+      try {
+        const articles = await newsCollection.find().toArray();
+        res.status(200).send(articles);
+      } catch (err) {
+        console.error("❌ Error getting articles:", err);
+        res.status(500).send({ message: "Server Error" });
+      }
+    });
+
+    // GET article by email
+    app.get("/articles", verifyToken, async (req, res) => {
+      const email = req.query.email;
+      const decodedEmail = req.decodedToken.email;
+
+      if (email !== decodedEmail) {
+        return res.status(403).json({ message: "Forbidden access" });
+      }
+
+      try {
+        const articles = await newsCollection.find({ email }).toArray();
+        res.status(200).send(articles);
+      } catch (err) {
+        console.error("❌ Error getting articles:", err);
         res.status(500).send({ message: "Server Error" });
       }
     });
@@ -95,8 +187,6 @@ async function run() {
   }
 }
 run().catch(console.dir);
-
-
 
 app.get("/", (req, res) => {
   res.send("Newspaper Server is running");
