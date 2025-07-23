@@ -3,7 +3,7 @@ const cors = require("cors");
 const dotenv = require("dotenv");
 const app = express();
 dotenv.config();
-
+const { ObjectId } = require("mongodb");
 const PORT = process.env.PORT || 5000;
 const { MongoClient, ServerApiVersion } = require("mongodb");
 
@@ -83,7 +83,7 @@ async function run() {
       }
       const user = req.body;
       const result = await usersCollection.insertOne(user);
-      req.send(result);
+      res.send(result);
     });
 
     app.get("/users", verifyToken, async (req, res) => {
@@ -132,6 +132,23 @@ async function run() {
       }
     });
 
+    // PUT /users/admin/:id
+    app.put("/users/admin/:id", async (req, res) => {
+      const id = req.params.id;
+      const updateDoc = {
+        $set: {
+          role: "admin",
+          user_status: "premium",
+        },
+      };
+
+      const result = await usersCollection.updateOne(
+        { _id: new ObjectId(id) },
+        updateDoc
+      );
+      res.send(result);
+    });
+
     // news CRUD operations
     app.post("/articles", async (req, res) => {
       try {
@@ -144,6 +161,28 @@ async function run() {
       } catch (err) {
         console.error("❌ Error inserting article:", err);
         res.status(500).send({ message: "Server Error" });
+      }
+    });
+
+    // PUT /users/remove-admin/:id
+    app.put("/users/remove-admin/:id", async (req, res) => {
+      const id = req.params.id;
+      const updateDoc = {
+        $set: {
+          role: "user",
+          user_status: "free",
+        },
+      };
+
+      try {
+        const result = await usersCollection.updateOne(
+          { _id: new ObjectId(id) },
+          updateDoc
+        );
+        res.send(result);
+      } catch (error) {
+        console.error("❌ Error removing admin:", error);
+        res.status(500).send({ message: "Server error" });
       }
     });
 
