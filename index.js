@@ -9,6 +9,12 @@ const { MongoClient, ServerApiVersion } = require("mongodb");
 
 const admin = require("firebase-admin");
 
+// key conversion
+const decoder = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
+  "utf8"
+);
+var serviceAccount = JSON.parse(decoder);
+
 // middlewares
 app.use(cors());
 app.use(express.json());
@@ -24,7 +30,7 @@ const client = new MongoClient(uri, {
   },
 });
 
-const serviceAccount = require("./firebase-admin-key.json");
+// const serviceAccount = require("./firebase-admin-key.json");
 
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
@@ -49,8 +55,8 @@ async function run() {
 
       const token = authHeader.split(" ")[1];
       try {
-        const decodedToken = await admin.auth().verifyIdToken(token);
-        req.decodedToken = decodedToken; // ✅ fixed: was req.user
+        const decoded = await admin.auth().verifyIdToken(token);
+        req.decodedToken = decoded;
         next();
       } catch (error) {
         return res.status(401).json({ message: "Unauthorized", error });
@@ -149,21 +155,6 @@ async function run() {
       res.send(result);
     });
 
-    // news CRUD operations
-    app.post("/articles", async (req, res) => {
-      try {
-        const article = req.body;
-        article.views = 0;
-        article.status = "pending";
-        article.isPremium = false;
-        const result = await newsCollection.insertOne(article);
-        res.send(result);
-      } catch (err) {
-        console.error("❌ Error inserting article:", err);
-        res.status(500).send({ message: "Server Error" });
-      }
-    });
-
     // PUT /users/remove-admin/:id
     app.put("/users/remove-admin/:id", async (req, res) => {
       const id = req.params.id;
@@ -183,6 +174,22 @@ async function run() {
       } catch (error) {
         console.error("❌ Error removing admin:", error);
         res.status(500).send({ message: "Server error" });
+      }
+    });
+
+    // news CRUD operations
+    app.post("/articles", async (req, res) => {
+      try {
+        const article = req.body;
+        article.views = 0;
+        article.status = "pending";
+        article.role = "public";
+        article.isPremium = false;
+        const result = await newsCollection.insertOne(article);
+        res.send(result);
+      } catch (err) {
+        console.error("❌ Error inserting article:", err);
+        res.status(500).send({ message: "Server Error" });
       }
     });
 
@@ -213,6 +220,53 @@ async function run() {
         console.error("❌ Error getting articles:", err);
         res.status(500).send({ message: "Server Error" });
       }
+    });
+
+    // ✅ APPROVE ARTICLE
+    app.patch("/articles/approve/:id", async (req, res) => {
+      const id = req.params.id;
+      const result = await newsCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { status: "approved" } }
+      );
+      res.send(result);
+    });
+
+    // ✅ DECLINE ARTICLE
+    app.patch("/articles/decline/:id", async (req, res) => {
+      const id = req.params.id;
+      const result = await newsCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { status: "declined" } }
+      );
+      res.send(result);
+    });
+
+    // ✅ MAKE PREMIUM
+    app.patch("/articles/premium/:id", async (req, res) => {
+      const id = req.params.id;
+      const result = await newsCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { role: "premium" } }
+      );
+      res.send(result);
+    });
+
+    // ✅ REMOVE PREMIUM (MAKE PUBLIC)
+    app.patch("/articles/public/:id", async (req, res) => {
+      const id = req.params.id;
+      const result = await newsCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { role: "public" } }
+      );
+      res.send(result);
+    });
+
+    // ✅ DELETE ARTICLE
+    app.delete("/articles/:id", async (req, res) => {
+      const id = req.params.id;
+      const result = await newsCollection.deleteOne({ _id: new ObjectId(id) });
+      res.send(result);
     });
 
     // Send a ping to confirm a successful connection
