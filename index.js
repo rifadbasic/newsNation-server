@@ -39,7 +39,7 @@ admin.initializeApp({
 async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
-    await client.connect();
+    // await client.connect();
 
     const database = client.db("newspaperDB");
     const newsCollection = database.collection("news");
@@ -102,7 +102,7 @@ async function run() {
       }
     });
 
-    // Node.js Express (example)
+    // GET user by email
     app.get("/user/:email", verifyToken, async (req, res) => {
       const email = req.params.email;
       const decodedEmail = req.decodedToken.email;
@@ -177,13 +177,47 @@ async function run() {
       }
     });
 
+    // publisher CRUD operations
+    app.post("/publishers", async (req, res) => {
+      try {
+        const publisher = req.body;
+        const result = await publisherCollection.insertOne(publisher);
+        res.send(result);
+      } catch (err) {
+        res.status(500).send({ error: "Failed to insert publisher" });
+      }
+    });
+
+    // get all publishers
+
+    app.get("/publishers", async (req, res) => {
+      try {
+        const publishers = await publisherCollection.find().toArray();
+        res.send(publishers);
+      } catch (err) {
+        res.status(500).send({ error: "Failed to get publishers" });
+      }
+    });
+
+    // delete publisher by id
+    app.delete("/publishers/:id", async (req, res) => {
+      const id = req.params.id;
+      try {
+        const result = await publisherCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+        res.send(result);
+      } catch (err) {
+        res.status(500).send({ error: "Failed to delete publisher" });
+      }
+    });
+
     // news CRUD operations
     app.post("/articles", async (req, res) => {
       try {
         const article = req.body;
         article.views = 0;
         article.status = "pending";
-        article.role = "public";
         article.isPremium = false;
         const result = await newsCollection.insertOne(article);
         res.send(result);
@@ -201,6 +235,53 @@ async function run() {
       } catch (err) {
         console.error("❌ Error getting articles:", err);
         res.status(500).send({ message: "Server Error" });
+      }
+    });
+
+    // GET /articles/all-user
+    app.get("/articles/all-user", async (req, res) => {
+      try {
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 6;
+        const search = req.query.search || "";
+        const publisher = req.query.publisher || "";
+        const tags = req.query.tags ? req.query.tags.split(",") : [];
+
+        const query = {
+          status: "approved",
+        };
+
+        if (search) {
+          query.title = { $regex: search, $options: "i" };
+        }
+
+        if (publisher) {
+          query.publisher = publisher;
+        }
+
+        if (tags.length > 0) {
+          query.tags = { $in: tags };
+        }
+
+        const skip = (page - 1) * limit;
+
+        const articlesCursor = newsCollection
+          .find(query)
+          .skip(skip)
+          .limit(limit)
+          .sort({ date: -1 });
+
+        const totalCount = await newsCollection.countDocuments(query);
+        const articles = await articlesCursor.toArray();
+
+        res.status(200).json({
+          articles,
+          totalPages: Math.ceil(totalCount / limit),
+          currentPage: page,
+        });
+      } catch (err) {
+        console.error("Error fetching articles:", err);
+        res.status(500).json({ message: "Internal server error" });
       }
     });
 
@@ -247,7 +328,7 @@ async function run() {
       const id = req.params.id;
       const result = await newsCollection.updateOne(
         { _id: new ObjectId(id) },
-        { $set: { role: "premium" } }
+        { $set: { isPremium: true } }
       );
       res.send(result);
     });
@@ -257,7 +338,7 @@ async function run() {
       const id = req.params.id;
       const result = await newsCollection.updateOne(
         { _id: new ObjectId(id) },
-        { $set: { role: "public" } }
+        { $set: { isPremium: false } }
       );
       res.send(result);
     });
@@ -270,10 +351,10 @@ async function run() {
     });
 
     // Send a ping to confirm a successful connection
-    await client.db("admin").command({ ping: 1 });
-    console.log(
-      "Pinged your deployment. You successfully connected to MongoDB!"
-    );
+    // await client.db("admin").command({ ping: 1 });
+    // console.log(
+    //   "Pinged your deployment. You successfully connected to MongoDB!"
+    // );
   } finally {
     // Ensures that the client will close when you finish/error
     // await client.close();
