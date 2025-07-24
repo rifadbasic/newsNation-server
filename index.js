@@ -71,7 +71,21 @@ async function run() {
       if (email !== decodedEmail) {
         return res.status(403).json({ message: "Forbidden access" });
       }
-      const user = await User.findOne({ email });
+      const user = await usersCollection.findOne({ email });
+      if (user) {
+        res.status(200).json(user);
+      } else {
+        res.status(404).json({ message: "User not found" });
+      }
+    });
+
+    app.get("/profile/:email", verifyToken, async (req, res) => {
+      const email = req.params.email;
+      const decodedEmail = req.decodedToken.email;
+      if (email !== decodedEmail) {
+        return res.status(403).json({ message: "Forbidden access" });
+      }
+      const user = await usersCollection.findOne({ email });
       if (user) {
         res.status(200).json(user);
       } else {
@@ -95,8 +109,30 @@ async function run() {
 
     app.get("/users", verifyToken, async (req, res) => {
       try {
-        const users = await usersCollection.find().toArray();
-        res.status(200).send(users);
+        const { page = 1, limit = 10, search = "" } = req.query;
+
+        const skip = (parseInt(page) - 1) * parseInt(limit);
+
+        const filter = {};
+        if (search) {
+          filter.name = { $regex: search, $options: "i" }; // case-insensitive search
+        }
+
+        const [users, total] = await Promise.all([
+          usersCollection
+            .find(filter)
+            .skip(skip)
+            .limit(parseInt(limit))
+            .toArray(),
+          usersCollection.countDocuments(filter),
+        ]);
+
+        res.status(200).send({
+          users,
+          total,
+          page: parseInt(page),
+          totalPages: Math.ceil(total / limit),
+        });
       } catch (err) {
         console.error("❌ Error getting users:", err);
         res.status(500).send({ message: "Server Error" });
@@ -104,14 +140,20 @@ async function run() {
     });
 
     // GET user by email
-    app.get("/user/:email", verifyToken, async (req, res) => {
+    app.get("/users/:email", verifyToken, async (req, res) => {
       const email = req.params.email;
       const decodedEmail = req.decodedToken.email;
-      if (email !== decodedEmail) {
+      if (email.toLowerCase() !== decodedEmail.toLowerCase()) {
         return res.status(403).json({ message: "Forbidden access" });
       }
-      const user = await usersCollection.findOne({ email });
-      res.send(user);
+      const user = await usersCollection.findOne({
+        email: email.toLowerCase(),
+      });
+      if (user) {
+        res.status(200).json(user);
+      } else {
+        res.status(404).json({ message: "User not found" });
+      }
     });
 
     // user role API
@@ -190,11 +232,37 @@ async function run() {
     });
 
     // get all publishers
+    app.get("/publishers/all", async (req, res) => {
+      try {
+        const result = await publisherCollection.find().toArray();
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ error: "Failed to fetch publishers" });
+      }
+    });
 
+    // ✅ GET /publishers?page=1&limit=8&search=prothom
     app.get("/publishers", async (req, res) => {
       try {
-        const publishers = await publisherCollection.find().toArray();
-        res.send(publishers);
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 8;
+        const search = req.query.search || "";
+
+        const query = {
+          name: { $regex: search, $options: "i" }, // case-insensitive
+        };
+
+        const total = await publisherCollection.countDocuments(query);
+        const publishers = await publisherCollection
+          .find(query)
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .toArray();
+
+        res.send({
+          total,
+          publishers,
+        });
       } catch (err) {
         res.status(500).send({ error: "Failed to get publishers" });
       }
@@ -231,10 +299,48 @@ async function run() {
     // GET all articles
     app.get("/articles/all", async (req, res) => {
       try {
-        const articles = await newsCollection.find().toArray();
-        res.status(200).send(articles);
+        const {
+          page = 1,
+          limit = 10,
+          search = "",
+          publisher,
+          tags,
+        } = req.query;
+
+        const filter = {};
+
+        if (search) {
+          filter.title = { $regex: search, $options: "i" }; // case-insensitive
+        }
+
+        if (publisher) {
+          filter.publisher = publisher;
+        }
+
+        if (tags) {
+          const tagArray = tags.split(",");
+          filter.tags = { $in: tagArray };
+        }
+
+        const skip = (parseInt(page) - 1) * parseInt(limit);
+
+        const [articles, total] = await Promise.all([
+          newsCollection
+            .find(filter)
+            .skip(skip)
+            .limit(parseInt(limit))
+            .toArray(),
+          newsCollection.countDocuments(filter),
+        ]);
+
+        res.status(200).send({
+          articles,
+          total,
+          page: parseInt(page),
+          totalPages: Math.ceil(total / limit),
+        });
       } catch (err) {
-        console.error("❌ Error getting articles:", err);
+        console.error("❌ Error with pagination/filtering:", err);
         res.status(500).send({ message: "Server Error" });
       }
     });
