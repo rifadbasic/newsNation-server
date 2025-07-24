@@ -45,6 +45,7 @@ async function run() {
     const newsCollection = database.collection("news");
     const usersCollection = database.collection("users");
     const publisherCollection = database.collection("publisher");
+    const tagCollection = database.collection("tags");
 
     // castom middleware for axios
     const verifyToken = async (req, res, next) => {
@@ -239,7 +240,7 @@ async function run() {
     });
 
     // GET /articles/all-user
-    app.get("/articles/all-user", async (req, res) => {
+    app.get("/articles/all-user", verifyToken, async (req, res) => {
       try {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 6;
@@ -350,6 +351,33 @@ async function run() {
       res.send(result);
     });
 
+    // CRUD tags
+    // 🧩 POST a new tag
+    app.post("/tag", async (req, res) => {
+      const { name } = req.body;
+      if (!name) return res.status(400).json({ message: "Tag name required" });
+
+      try {
+        const exists = await tagCollection.findOne({ name });
+        if (exists)
+          return res.status(409).json({ message: "Tag already exists" });
+
+        const result = await tagCollection.insertOne({ name });
+        res.status(201).json(result);
+      } catch (err) {
+        res.status(500).json({ message: "Server error" });
+      }
+    });
+
+    // ✅ GET all tags (fixed path!)
+    app.get("/tag/all", async (req, res) => {
+      try {
+        const tags = await tagCollection.find().toArray();
+        res.status(200).json(tags);
+      } catch (err) {
+        res.status(500).json({ message: "Failed to fetch tags" });
+      }
+    });
     // Send a ping to confirm a successful connection
     // await client.db("admin").command({ ping: 1 });
     // console.log(
