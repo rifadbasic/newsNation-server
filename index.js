@@ -6,6 +6,7 @@ dotenv.config();
 const { ObjectId } = require("mongodb");
 const PORT = process.env.PORT || 5000;
 const { MongoClient, ServerApiVersion } = require("mongodb");
+const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 
 const admin = require("firebase-admin");
 
@@ -46,6 +47,7 @@ async function run() {
     const usersCollection = database.collection("users");
     const publisherCollection = database.collection("publisher");
     const tagCollection = database.collection("tags");
+    const paymentCollection = database.collection("payments");
 
     // castom middleware for axios
     const verifyToken = async (req, res, next) => {
@@ -62,6 +64,17 @@ async function run() {
       } catch (error) {
         return res.status(401).json({ message: "Unauthorized", error });
       }
+    };
+
+    // admin verification middleware
+    const verifyAdmin = async (req, res, next) => {
+      const email = req.decodedToken.email;
+      const query = { email };
+      const user = await usersCollection.findOne(query);
+      if (!user || user.role !== "admin") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
+      next();
     };
 
     // GET user by email
@@ -93,6 +106,38 @@ async function run() {
       }
     });
 
+    app.get("/subscriptions/:email", verifyToken, async (req, res) => {
+      const email = req.params.email;
+      const decodedEmail = req.decodedToken.email;
+      if (email !== decodedEmail) {
+        return res.status(403).json({ message: "Forbidden access" });
+      }
+      const user = await usersCollection.findOne({ email });
+      if (user) {
+        res.status(200).json(user);
+      } else {
+        res.status(404).json({ message: "User not found" });
+      }
+    });
+
+    // subscriptions/${id}
+    app.get("/users/subscriptions/:id", verifyToken, async (req, res) => {
+      const decodedEmail = req.decodedToken.email;
+      const id = req.params.id;
+
+      const user = await usersCollection.findOne({ _id: new ObjectId(id) });
+
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      if (user.email !== decodedEmail) {
+        return res.status(403).json({ message: "Forbidden access" });
+      }
+
+      res.status(200).json(user);
+    });
+
     // POST user (only if not exists)
     app.post("/users", async (req, res) => {
       const email = req.body.email;
@@ -107,7 +152,7 @@ async function run() {
       res.send(result);
     });
 
-    app.get("/users", verifyToken, async (req, res) => {
+    app.get("/users", verifyToken, verifyAdmin,  async (req, res) => {
       try {
         const { page = 1, limit = 10, search = "" } = req.query;
 
@@ -484,6 +529,58 @@ async function run() {
         res.status(500).json({ message: "Failed to fetch tags" });
       }
     });
+
+    // CDAD payment collection
+
+    app.post("/create-payment-intent", async (req, res) => {
+      const { amount, email, name } = req.body;
+
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: parseInt(amount) * 100,
+          currency: "bdt",
+          payment_method_types: ["card"],
+          metadata: { email, name },
+        });
+
+        res.send({ clientSecret: paymentIntent.client_secret });
+      } catch (error) {
+        console.error("Payment Intent Error:", error);
+        res.status(500).send({ error: "Payment creation failed" });
+      }
+    });
+
+    app.post("/payments", async (req, res) => {
+      const payment = req.body;
+      const result = await paymentCollection.insertOne(payment);
+      res.send(result);
+    });
+
+    // PATCH /users/premium
+    app.patch("/users/premium", async (req, res) => {
+      const { email, amount, transactionId } = req.body;
+
+      let status = "basic";
+      if (parseInt(amount) === 999) {
+        status = "standard";
+      } else if (parseInt(amount) === 1999) {
+        status = "premium";
+      }
+
+      const result = await usersCollection.updateOne(
+        { email: email },
+        {
+          $set: {
+            user_status: status,
+            transactionId,
+            subscriptionDate: new Date(),
+          },
+        }
+      );
+
+      res.send(result);
+    });
+
     // Send a ping to confirm a successful connection
     // await client.db("admin").command({ ping: 1 });
     // console.log(
