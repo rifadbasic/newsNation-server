@@ -77,6 +77,36 @@ async function run() {
       next();
     };
 
+    const verifyPremiumUser = async (req, res, next) => {
+      const email = req.decodedToken.email;
+      const query = { email };
+      const user = await usersCollection.findOne(query);
+      if (!user || user.status !== "premium") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
+      next();
+    };
+
+    const verifyFreeUser = async (req, res, next) => {
+      const email = req.decodedToken.email;
+      const query = { email };
+      const user = await usersCollection.findOne(query);
+      if (!user || user.status === "active") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
+      next();
+    };
+
+    const verifyStandardUser = async (req, res, next) => {
+      const email = req.decodedToken.email;
+      const query = { email };
+      const user = await usersCollection.findOne(query);
+      if (!user || user.status !== "standard" || user.status !== "premium") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
+      next();
+    };
+
     // GET user by email
     app.get("/users/:email", verifyToken, async (req, res) => {
       const email = req.params.email;
@@ -152,7 +182,7 @@ async function run() {
       res.send(result);
     });
 
-    app.get("/users", verifyToken, verifyAdmin,  async (req, res) => {
+    app.get("/users", verifyToken, verifyAdmin, async (req, res) => {
       try {
         const { page = 1, limit = 10, search = "" } = req.query;
 
@@ -202,7 +232,7 @@ async function run() {
     });
 
     // user role API
-    app.get("/users/:email/role", verifyToken, async (req, res) => {
+    app.get("/users/:email", verifyToken, async (req, res) => {
       const email = req.params.email;
       const decodedEmail = req.decodedToken?.email;
 
@@ -217,6 +247,12 @@ async function run() {
           return res
             .status(404)
             .json({ role: null, message: "User not found" });
+        }
+
+        if (!user.status) {
+          return res
+            .status(404)
+            .json({ role: null, message: "User role not found" });
         }
 
         res.json({ role: user.role });
@@ -277,7 +313,7 @@ async function run() {
     });
 
     // get all publishers
-    app.get("/publishers/all", async (req, res) => {
+    app.get("/publishers/all", verifyToken, async (req, res) => {
       try {
         const result = await publisherCollection.find().toArray();
         res.send(result);
@@ -287,7 +323,7 @@ async function run() {
     });
 
     // ✅ GET /publishers?page=1&limit=8&search=prothom
-    app.get("/publishers", async (req, res) => {
+    app.get("/publishers", verifyAdmin, async (req, res) => {
       try {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 8;
@@ -455,6 +491,36 @@ async function run() {
       }
     });
 
+    // GET /premiumNews
+
+    app.get("/premiumNews", async (req, res) => {
+      try {
+        const { page = 1, limit = 6, search = "", tag } = req.query;
+        const query = { isPremium: true };
+
+        if (search) {
+          query.title = { $regex: search, $options: "i" };
+        }
+
+        if (tag) {
+          query.tags = tag; // Make sure tags field in DB is an array of strings
+        }
+
+        const total = await newsCollection.countDocuments(query);
+        const articles = await newsCollection
+          .find(query)
+          .sort({ createdAt: -1 })
+          .skip((parseInt(page) - 1) * parseInt(limit))
+          .limit(parseInt(limit))
+          .toArray();
+
+        res.send({ total, articles });
+      } catch (err) {
+        console.error("Error fetching premium news:", err);
+        res.status(500).send({ message: "Internal Server Error" });
+      }
+    });
+
     // ✅ APPROVE ARTICLE
     app.patch("/articles/approve/:id", async (req, res) => {
       const id = req.params.id;
@@ -560,7 +626,7 @@ async function run() {
     app.patch("/users/premium", async (req, res) => {
       const { email, amount, transactionId } = req.body;
 
-      let status = "basic";
+      let status = "free";
       if (parseInt(amount) === 999) {
         status = "standard";
       } else if (parseInt(amount) === 1999) {
