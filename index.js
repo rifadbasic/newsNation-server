@@ -313,7 +313,7 @@ async function run() {
     });
 
     // get all publishers
-    app.get("/publishers/all", verifyToken, async (req, res) => {
+    app.get("/publishers/all", async (req, res) => {
       try {
         const result = await publisherCollection.find().toArray();
         res.send(result);
@@ -323,7 +323,7 @@ async function run() {
     });
 
     // ✅ GET /publishers?page=1&limit=8&search=prothom
-    app.get("/publishers", verifyAdmin, async (req, res) => {
+    app.get("/publishers", verifyToken, async (req, res) => {
       try {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 8;
@@ -378,7 +378,7 @@ async function run() {
     });
 
     // GET all articles
-    app.get("/articles/all", async (req, res) => {
+    app.get("/articles/all", verifyToken, verifyAdmin, async (req, res) => {
       try {
         const {
           page = 1,
@@ -408,6 +408,7 @@ async function run() {
         const [articles, total] = await Promise.all([
           newsCollection
             .find(filter)
+            .sort({ date: -1 }) // 🔥 Sort newest first
             .skip(skip)
             .limit(parseInt(limit))
             .toArray(),
@@ -455,9 +456,9 @@ async function run() {
 
         const articlesCursor = newsCollection
           .find(query)
+          .sort({ views: -1 }) // 🔥 Show most viewed first
           .skip(skip)
-          .limit(limit)
-          .sort({ date: -1 });
+          .limit(limit);
 
         const totalCount = await newsCollection.countDocuments(query);
         const articles = await articlesCursor.toArray();
@@ -475,28 +476,32 @@ async function run() {
 
     // GET article by email
     app.get("/articles", verifyToken, async (req, res) => {
-      const email = req.query.email;
-      const decodedEmail = req.decodedToken.email;
-
-      if (email !== decodedEmail) {
-        return res.status(403).json({ message: "Forbidden access" });
-      }
-
       try {
-        const articles = await newsCollection.find({ email }).toArray();
-        res.status(200).send(articles);
+        const { email, page = 1, limit = 10 } = req.query;
+        const pageNumber = parseInt(page);
+        const pageSize = parseInt(limit);
+
+        const query = { email: email };
+
+        const totalCount = await newsCollection.countDocuments(query);
+        const articles = await newsCollection
+          .find(query)
+          .skip((pageNumber - 1) * pageSize)
+          .limit(pageSize)
+          .sort({ createdAt: -1 })
+          .toArray();
+
+        res.send({ articles, totalCount });
       } catch (err) {
-        console.error("❌ Error getting articles:", err);
-        res.status(500).send({ message: "Server Error" });
+        res.status(500).send({ error: "Failed to fetch user articles." });
       }
     });
-
     // GET /premiumNews
 
     app.get("/premiumNews", async (req, res) => {
       try {
         const { page = 1, limit = 6, search = "", tag } = req.query;
-        const query = { isPremium: true };
+        const query = { status: "approved", isPremium: true };
 
         if (search) {
           query.title = { $regex: search, $options: "i" };
@@ -518,6 +523,32 @@ async function run() {
       } catch (err) {
         console.error("Error fetching premium news:", err);
         res.status(500).send({ message: "Internal Server Error" });
+      }
+    });
+
+    // GET /articles/:id/details
+    app.get("/articles/:id/details", verifyToken, async (req, res) => {
+      try {
+        const { id } = req.params;
+        const article = await newsCollection.findOne({
+          _id: new ObjectId(id),
+          status: "approved",
+        });
+        if (!article)
+          return res.status(404).json({ message: "Article not found" });
+
+        // increment views
+        await newsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $inc: { views: 1 } }
+        );
+
+        // fetch again or merge views + article
+        article.views = (article.views || 0) + 1;
+        res.json(article);
+      } catch (err) {
+        console.error(err);
+        res.status(500).json({ message: "Server error" });
       }
     });
 
@@ -566,6 +597,38 @@ async function run() {
       const id = req.params.id;
       const result = await newsCollection.deleteOne({ _id: new ObjectId(id) });
       res.send(result);
+    });
+
+    // PATCH /articles/:id
+    app.patch("/articles/:id", async (req, res) => {
+      try {
+        const { id } = req.params;
+        const updateData = req.body;
+
+        const result = await newsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: updateData }
+        );
+
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to update article", error });
+      }
+    });
+
+    // DELETE /articles/:id
+    app.delete("/articles/:id", async (req, res) => {
+      try {
+        const { id } = req.params;
+
+        const result = await newsCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to delete article", error });
+      }
     });
 
     // CRUD tags
