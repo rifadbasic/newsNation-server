@@ -214,15 +214,29 @@ async function run() {
       }
     });
 
-    app.get("/users/status", async (req, res) => {
-      const users = await usersCollection.find("users").find().toArray();
+    // app.get("/users/status", verifyToken, async (req, res) => {
+    //   try {
+    //     const users = await usersCollection.find().toArray(); // fixed query
 
-      const total = users.length;
-      const premium = users.filter((u) => u.status === "premium").length;
-      const normal = users.filter((u) => u.status === "standard").length;
-      
+    //     const total = users.length;
+    //     const premium = users.filter((u) => u.user_status === "premium").length;
+    //     const standard = users.filter(
+    //       (u) => u.user_status === "standard"
+    //     ).length;
+    //     const free = users.filter(
+    //       (u) => !u.user_status || u.user_status === "free"
+    //     ).length;
 
-      res.json({ total, premium, normal });
+    //     res.json({ total, premium, standard, free });
+    //   } catch (error) {
+    //     console.error(error);
+    //     res.status(500).json({ message: "Server Error" });
+    //   }
+    // });
+
+    app.get("/user", async (req, res) => {
+      const users = await usersCollection.find().toArray();
+      res.send(users);
     });
 
     // GET user by email
