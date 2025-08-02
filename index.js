@@ -214,6 +214,17 @@ async function run() {
       }
     });
 
+    app.get("/users/status", async (req, res) => {
+      const users = await usersCollection.find("users").find().toArray();
+
+      const total = users.length;
+      const premium = users.filter((u) => u.status === "premium").length;
+      const normal = users.filter((u) => u.status === "standard").length;
+      
+
+      res.json({ total, premium, normal });
+    });
+
     // GET user by email
     app.get("/users/:email", verifyToken, async (req, res) => {
       const email = req.params.email;
@@ -552,6 +563,17 @@ async function run() {
       }
     });
 
+    // server.js or articles route
+    app.get("/articles/trending", async (req, res) => {
+      const trendingArticles = await newsCollection
+        .find({ status: "approved" })
+        .sort({ views: -1 }) // Highest view first
+        .limit(6) // Top 6 trending
+        .toArray();
+
+      res.send(trendingArticles);
+    });
+
     // ✅ APPROVE ARTICLE
     app.patch("/articles/approve/:id", async (req, res) => {
       const id = req.params.id;
@@ -689,11 +711,13 @@ async function run() {
     app.patch("/users/premium", async (req, res) => {
       const { email, amount, transactionId } = req.body;
 
-      let status = "free";
+      let status = "active";
       if (parseInt(amount) === 999) {
         status = "standard";
       } else if (parseInt(amount) === 1999) {
         status = "premium";
+      } else if (parseInt(amount) === 0) {
+        status = "free";
       }
 
       const result = await usersCollection.updateOne(
