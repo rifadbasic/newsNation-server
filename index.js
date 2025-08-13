@@ -71,7 +71,7 @@ async function run() {
       const email = req.decodedToken.email;
       const query = { email };
       const user = await usersCollection.findOne(query);
-      if (!user || user.role !== "admin") {
+      if (!user || user.role !== "admin" && user.status !== "premium") {
         return res.status(403).send({ message: "forbidden access" });
       }
       next();
@@ -81,27 +81,18 @@ async function run() {
       const email = req.decodedToken.email;
       const query = { email };
       const user = await usersCollection.findOne(query);
-      if (!user || user.status !== "premium") {
+      if (!user && user.status !== "premium") {
         return res.status(403).send({ message: "forbidden access" });
       }
       next();
     };
 
-    const verifyFreeUser = async (req, res, next) => {
-      const email = req.decodedToken.email;
-      const query = { email };
-      const user = await usersCollection.findOne(query);
-      if (!user || user.status === "active") {
-        return res.status(403).send({ message: "forbidden access" });
-      }
-      next();
-    };
 
     const verifyStandardUser = async (req, res, next) => {
       const email = req.decodedToken.email;
       const query = { email };
       const user = await usersCollection.findOne(query);
-      if (!user || user.status !== "standard" || user.status !== "premium") {
+      if (!user && user.status !== "standard" && user.status !== "premium") {
         return res.status(403).send({ message: "forbidden access" });
       }
       next();
@@ -133,6 +124,65 @@ async function run() {
         res.status(200).json(user);
       } else {
         res.status(404).json({ message: "User not found" });
+      }
+    });
+
+    app.get("/profile/:id", verifyToken, async (req, res) => {
+      try {
+        const id = req.params.id;
+        const userIdFromToken = req.decodedToken._id; // assuming your JWT stores _id here
+
+        if (id !== userIdFromToken) {
+          return res.status(403).json({ message: "Forbidden access" });
+        }
+
+        // Convert id string to ObjectId for Mongo query
+        const user = await usersCollection.findOne({ _id: new ObjectId(id) });
+
+        if (!user) return res.status(404).json({ message: "User not found" });
+
+        res.status(200).json(user);
+      } catch (error) {
+        console.error("Profile fetch error:", error);
+        res.status(500).json({ message: "Server error" });
+      }
+    });
+
+    app.put("/profile/:id", verifyToken, async (req, res) => {
+      try {
+        const idParam = req.params.id;
+        const userIdFromToken = req.decodedToken._id;
+        const updateData = req.body;
+
+        // Check if it's a valid ObjectId
+        let query;
+        if (ObjectId.isValid(idParam)) {
+          // ObjectId update
+          if (idParam !== userIdFromToken) {
+            return res.status(403).json({ message: "Forbidden access" });
+          }
+          query = { _id: new ObjectId(idParam) };
+        } else {
+          // Email update
+          if (idParam !== req.decodedToken.email) {
+            return res.status(403).json({ message: "Forbidden access" });
+          }
+          query = { email: idParam };
+        }
+
+        const result = await usersCollection.updateOne(query, {
+          $set: updateData,
+        });
+
+        if (result.matchedCount === 0) {
+          return res.status(404).json({ message: "User not found" });
+        }
+
+        const updatedUser = await usersCollection.findOne(query);
+        res.status(200).json(updatedUser);
+      } catch (error) {
+        console.error("Profile update error:", error);
+        res.status(500).json({ message: "Profile update failed" });
       }
     });
 
@@ -213,26 +263,6 @@ async function run() {
         res.status(500).send({ message: "Server Error" });
       }
     });
-
-    // app.get("/users/status", verifyToken, async (req, res) => {
-    //   try {
-    //     const users = await usersCollection.find().toArray(); // fixed query
-
-    //     const total = users.length;
-    //     const premium = users.filter((u) => u.user_status === "premium").length;
-    //     const standard = users.filter(
-    //       (u) => u.user_status === "standard"
-    //     ).length;
-    //     const free = users.filter(
-    //       (u) => !u.user_status || u.user_status === "free"
-    //     ).length;
-
-    //     res.json({ total, premium, standard, free });
-    //   } catch (error) {
-    //     console.error(error);
-    //     res.status(500).json({ message: "Server Error" });
-    //   }
-    // });
 
     app.get("/user", async (req, res) => {
       const users = await usersCollection.find().toArray();
@@ -523,7 +553,7 @@ async function run() {
     });
     // GET /premiumNews
 
-    app.get("/premiumNews", async (req, res) => {
+    app.get("/premiumNews", verifyToken, verifyPremiumUser, async (req, res) => {
       try {
         const { page = 1, limit = 6, search = "", tag } = req.query;
         const query = { status: "approved", isPremium: true };
@@ -552,7 +582,7 @@ async function run() {
     });
 
     // GET /articles/:id/details
-    app.get("/articles/:id/details", verifyToken, async (req, res) => {
+    app.get("/articles/:id/details", verifyToken, verifyStandardUser, async (req, res) => {
       try {
         const { id } = req.params;
         const article = await newsCollection.findOne({
