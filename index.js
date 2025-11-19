@@ -14,7 +14,7 @@ const admin = require("firebase-admin");
 const decoder = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
   "utf8"
 );
-var serviceAccount = JSON.parse(decoder);
+var serviceAccount = require("./firebase-admin-key.json");
 
 // middlewares
 app.use(cors());
@@ -40,7 +40,7 @@ admin.initializeApp({
 async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
-    // await client.connect();
+    await client.connect();
 
     const database = client.db("newspaperDB");
     const newsCollection = database.collection("news");
